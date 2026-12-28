@@ -23,6 +23,7 @@ from roller.models import RunRequest
 from roller.sample_metadata import (
     has_legacy_claude_sidechain,
     keeps_thinking,
+    tool_images_inline,
     trajectory_conversion_unavailable,
 )
 from roller.sft import actf_to_sft, validate_sft_record
@@ -249,6 +250,7 @@ def _validate_trajectory_files(
                 info.get("harness"),
                 manifest,
                 keep_thinking=keeps_thinking(runtime),
+                images_inline=tool_images_inline(runtime),
             )
             if not sft_unavailable and isinstance(manifest, str)
             else []
