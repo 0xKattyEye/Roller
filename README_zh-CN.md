@@ -30,6 +30,12 @@
   Valen Team 的更多项目：<a href="https://github.com/Valen-Team/Valen/blob/main/README_zh.md">Valen-Decision</a>，多模态 System One 决策模型 · <a href="https://github.com/Valen-Team/open-skydive/blob/main/README.zh-CN.md">Open Skydive</a>，支持语音、OCR 与视觉引导的可打断桌面 Agent
 </p>
 
+<div align="center">
+
+🚀 **[Follow Valen-Team](https://github.com/Valen-Team)**
+
+</div>
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/hero-zh-dark.svg">

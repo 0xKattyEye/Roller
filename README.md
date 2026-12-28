@@ -30,6 +30,12 @@
   More from Valen Team: <a href="https://github.com/Valen-Team/Valen">Valen-Decision</a>, a multimodal System One decision model · <a href="https://github.com/Valen-Team/open-skydive">Open Skydive</a>, an interruptible desktop agent with speech, OCR and visual guidance
 </p>
 
+<div align="center">
+
+🚀 **[Follow Valen-Team](https://github.com/Valen-Team)**
+
+</div>
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/hero-en-dark.svg">
