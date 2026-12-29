@@ -46,6 +46,7 @@ RESOURCE_KEYS = {
 }
 
 _VERIFIER_RUNNER = r"""
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -143,6 +144,8 @@ def roller_grade(workspace_path, task_workspace, verifier_env):
         reward = float(reward_path.read_text(encoding="utf-8").strip())
     except ValueError as exc:
         raise RuntimeError("SkillsBench verifier reward is not numeric") from exc
+    if not math.isfinite(reward):
+        raise RuntimeError("SkillsBench verifier reward must be finite")
     payload = {
         "overall_score": max(0.0, min(1.0, reward)),
         "passed": reward > 0,

@@ -695,6 +695,35 @@ Complete the demo.
         self.assertEqual(binding.grade.timeout_seconds, 60)
         self.assertIn("timeout=30", binding.grade.code)
 
+    def test_skillsbench_verifier_rejects_non_finite_rewards(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = self._root(temporary)
+            row = SkillsBenchAdapter().load(root)[0]
+            binding = binding_from_task_row(row)
+            assert binding is not None and binding.grade is not None
+            namespace = {}
+            exec(binding.grade.code, namespace)  # noqa: S102 - validate exported grader
+
+            # Stand in for the verifier process and its container-only paths.
+            reward = mock.Mock()
+            paths = {"/logs/verifier/reward.txt": reward, "/tests": root / "tests"}
+            namespace["Path"] = mock.Mock(side_effect=lambda p: paths.get(p, Path(p)))
+            namespace["Path"].home.return_value = root
+            namespace["subprocess"] = mock.Mock()
+            grade = namespace[binding.grade.entrypoint]
+            for value in ("NaN", "inf", "-inf", "1e400"):
+                reward.read_text.return_value = value
+                with (
+                    self.subTest(value=value),
+                    self.assertRaisesRegex(RuntimeError, "reward must be finite"),
+                ):
+                    grade(str(root), **binding.grade.kwargs)
+
+            reward.read_text.return_value = "0.75"
+            self.assertEqual(
+                grade(str(root), **binding.grade.kwargs)["overall_score"], 0.75
+            )
+
     def test_skillsbench_verifier_timeout_multiplier_is_not_capped(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             row = SkillsBenchAdapter().load(
