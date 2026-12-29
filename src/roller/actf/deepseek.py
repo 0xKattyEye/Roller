@@ -41,24 +41,42 @@ def native_events(events):
 TOOL_IMAGES_HEADER = {"type": "text", "text": "Attached image(s) from tool result:"}
 
 
-def _request_images(events) -> list[str]:
-    """Data URLs of the tool-result images the model received, in request order."""
-    images: list[str] = []
+def _request_images(events) -> dict[str | None, list[str]]:
+    """Index Messages images by tool call. Legacy requests only preserve order."""
+    images = {}
     for event in events:
         if event.get("type") != "request":
             continue
-        sent = [
-            block["image_url"]["url"]
-            for message in event["body"].get("messages", [])
-            if message.get("role") == "user"
-            and isinstance(message.get("content"), list)
-            and message["content"][:1] == [TOOL_IMAGES_HEADER]
-            for block in message["content"][1:]
-            if block.get("type") == "image_url"
-        ]
-        # Each request resends the history, so the longest list is the full one.
-        if len(sent) > len(images):
-            images = sent
+        legacy = []
+        for message in event["body"].get("messages", []):
+            blocks = message.get("content")
+            if message.get("role") != "user" or not isinstance(blocks, list):
+                continue
+            if blocks[:1] == [TOOL_IMAGES_HEADER]:
+                legacy.extend(
+                    b["image_url"]["url"]
+                    for b in blocks[1:]
+                    if b["type"] == "image_url"
+                )
+            for block in blocks:
+                if block.get("type") != "tool_result" or not isinstance(
+                    block.get("content"), list
+                ):
+                    continue
+                urls = []
+                for item in block["content"]:
+                    if item.get("type") != "image":
+                        continue
+                    source = item["source"]
+                    if source["type"] != "base64" or not source.get("data"):
+                        raise ValueError(
+                            "DeepSeek tool image was not sent to the model as inline data"
+                        )
+                    urls.append(f"data:{source['media_type']};base64,{source['data']}")
+                if urls:
+                    images[block["tool_use_id"]] = urls
+        if len(legacy) > len(images.get(None, [])):
+            images[None] = legacy
     return images
 
 
@@ -96,10 +114,38 @@ def deepseek_events_to_actf(
         if event.get("type") != "request":
             continue
         for tool in event["body"].get("tools", []):
-            name = tool.get("function", {}).get("name")
-            if not name or (name in schemas and schemas[name] != tool):
+            if "function" in tool:
+                name = tool.get("function", {}).get("name")
+                norm_tool = deepcopy(tool)
+            else:
+                name = tool.get("name")
+                norm_tool = {
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "description": tool.get("description", ""),
+                        "parameters": deepcopy(
+                            tool.get(
+                                "input_schema", {"type": "object", "properties": {}}
+                            )
+                        ),
+                    },
+                }
+            if not name or (name in schemas and schemas[name] != norm_tool):
                 raise ValueError("DeepSeek tool schema is missing or changed")
-            schemas[name] = deepcopy(tool)
+            schemas[name] = norm_tool
+        top_sys = event["body"].get("system")
+        if isinstance(top_sys, str) and top_sys:
+            if top_sys not in systems:
+                systems.append(top_sys)
+        elif isinstance(top_sys, list):
+            joined = "\n".join(
+                b.get("text", "")
+                for b in top_sys
+                if isinstance(b, dict) and b.get("type") == "text"
+            )
+            if joined and joined not in systems:
+                systems.append(joined)
         for message in event["body"].get("messages", []):
             if message.get("role") == "system":
                 content = message["content"]
@@ -110,7 +156,8 @@ def deepseek_events_to_actf(
     if not systems:
         raise ValueError("DeepSeek journal has no captured system prompt")
     rows, calls, results, turns = [], {}, set(), []
-    images = iter(_request_images(events))
+    images = _request_images(events)
+    legacy_images = iter(images.pop(None, []))
     active_turn = None
     for event in native_events(events):
         kind, data = event["type"], event["data"]
@@ -136,15 +183,21 @@ def deepseek_events_to_actf(
             )
         message = data if kind == "user/message" else data["message"]
         if kind == "tool/result":
-            for block in message["content"]:
+            # Newer SDKs put the call ID directly on the tool message.
+            flat = message.get("role") == "tool" and "toolCallId" in message
+            for block in [message] if flat else message["content"]:
                 call_id = block.get("toolCallId")
                 if (
-                    block.get("type") != "tool-result"
+                    (not flat and block.get("type") != "tool-result")
                     or call_id not in calls
                     or call_id in results
                 ):
                     raise ValueError("DeepSeek tool result has no unique matching call")
                 results.add(call_id)
+                sent = iter(images.pop(call_id, [])) if flat else legacy_images
+                content = _tool_result_content(block["content"], sent)
+                if flat and next(sent, None) is not None:
+                    raise ValueError("DeepSeek request carries undeclared tool images")
                 rows.append(
                     {
                         "type": "message",
@@ -153,7 +206,7 @@ def deepseek_events_to_actf(
                             "role": "toolResult",
                             "toolCallId": call_id,
                             "toolName": calls[call_id],
-                            "content": _tool_result_content(block["content"], images),
+                            "content": content,
                             "isError": block.get("isError", False),
                         },
                     }
@@ -224,7 +277,7 @@ def deepseek_events_to_actf(
         or set(calls) != results
     ):
         raise ValueError("DeepSeek journal contains incomplete turns or tool calls")
-    if next(images, None) is not None:
+    if images or next(legacy_images, None) is not None:
         raise ValueError(
             "DeepSeek request carries tool images that no tool result declares"
         )

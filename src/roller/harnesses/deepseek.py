@@ -29,7 +29,7 @@ RUNNER_PATH = Path(__file__).resolve().parents[1] / "assets" / "deepseek" / "run
 STATE = "/roller/deepseek-state"
 RUNNER = "/roller/deepseek_runner.py"
 PLUGIN = "/roller/deepseek_journal.mjs"
-DEEPSEEK_TOOLS = ("bash",)
+DEEPSEEK_TOOLS = ("bash", "read_image", "working_directory")
 DEEPSEEK_PERMISSION_MODES = ("read-only", "workspace-write", "danger-full-access")
 
 
@@ -116,7 +116,8 @@ class DeepSeekSession(BridgeSession):
     runner_source = RUNNER_PATH
     raw_trace_schema = "roller.deepseek-events/v1"
     api_key_name = "DEEPSEEK_API_KEY"
-    default_api_base = "https://api.deepseek.com"
+    messages_api = True
+    default_api_base = "https://api.deepseek.com/anthropic"
     assets = (
         ("journal.mjs", PLUGIN, "journal plugin copy"),
         ("roller.patch.yml", STATE + "/roller.patch.yml", "profile patch copy"),
@@ -273,7 +274,7 @@ def configure(args: argparse.Namespace, inputs: HarnessInputs) -> DeepSeekConfig
         inputs.requests,
         cli_harness=inputs.cli_harness,
         harness="deepseek",
-        api_base=config.api_base or "https://api.deepseek.com",
+        api_base=config.api_base or DeepSeekSession.default_api_base,
         default_effort=config.reasoning_effort,
         effort_validator=deepseek_effort,
         capabilities=inputs.thinking_capabilities,
@@ -294,7 +295,7 @@ def run_settings(
                 "network": args.network,
             }
         ),
-        "api_base": inputs.api_base or "https://api.deepseek.com",
+        "api_base": inputs.api_base or DeepSeekSession.default_api_base,
         "api_key_env": inputs.api_key_env,
         "reasoning_effort": args.thinking,
         "max_steps": args.deepseek_max_steps,
@@ -302,7 +303,8 @@ def run_settings(
         "context_length": args.deepseek_context_length,
         "output_tokens": args.deepseek_output_tokens,
         "tools": config.tools,
-        "api_mode": "chat_completions",
+        "api_mode": "anthropic_messages",
+        **({"chat_completions": True} if config.token_ids else {}),
         "wire_trace": args.wire_trace,
         "keep_thinking": args.keep_thinking,
         "pass_env_names": list(config.pass_env),
