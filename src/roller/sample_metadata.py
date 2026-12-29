@@ -40,6 +40,13 @@ def keeps_thinking(metadata: Mapping[str, Any] | None) -> bool:
     return bool(metadata.get("keep_thinking", settings.get("keep_thinking", True)))
 
 
+def tool_images_inline(metadata: Mapping[str, Any] | None) -> bool:
+    """Read whether tool-returned images were served inline in the tool message."""
+    if not isinstance(metadata, Mapping):
+        return False
+    return bool(metadata.get("tool_images_inline"))
+
+
 def has_legacy_claude_sidechain(trajectory: Mapping[str, Any]) -> bool:
     """Identify older ACTF records that mixed child steps into the root."""
 
