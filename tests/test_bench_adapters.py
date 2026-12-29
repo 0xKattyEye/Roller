@@ -724,6 +724,37 @@ Complete the demo.
                 grade(str(root), **binding.grade.kwargs)["overall_score"], 0.75
             )
 
+    def test_skillsbench_resume_keeps_only_the_exact_previous_grader(self):
+        from roller.cli.collect import _jsonl_equivalent
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = self._root(temporary)
+            row = SkillsBenchAdapter().load(root)[0]
+            current = json.dumps(row).encode()
+            path = root / "tasks.jsonl"
+            path.write_bytes(current)
+            tasks = load_tasks(path)
+            grade = row["bench"]["grade"]
+            # The 0.8.1 verifier clamped immediately after float conversion.
+            code = grade["code"]
+            grade["code"] = (
+                code[: code.index("    import math")]
+                + code[code.index("    payload = {") :]
+            )
+            old = json.dumps(row).encode()
+            grade["code"] += "# unrelated edit"
+            self.assertFalse(
+                _jsonl_equivalent(
+                    json.dumps(row).encode(), current, skillsbench_tasks=tasks
+                )
+            )
+            self.assertEqual(tasks[0].raw["bench"]["grade"]["code"], code)
+            self.assertTrue(_jsonl_equivalent(old, current, skillsbench_tasks=tasks))
+            self.assertEqual(
+                tasks[0].raw["bench"]["grade"]["code"],
+                json.loads(old)["bench"]["grade"]["code"],
+            )
+
     def test_skillsbench_verifier_timeout_multiplier_is_not_capped(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             row = SkillsBenchAdapter().load(
