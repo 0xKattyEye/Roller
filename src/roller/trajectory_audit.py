@@ -429,9 +429,10 @@ def response_completion_audit(identity: dict[str, Any]) -> dict[str, Any]:
     if "incomplete" in statuses or any(
         reason in {"length", "max_tokens", "max_output_tokens"} for reason in reasons
     ):
+        reason = "content_filter" if "content_filter" in reasons else "token_limit"
         return {
             "status": "incomplete",
-            "reason": "token_limit",
+            "reason": reason,
             "source": "response_metadata",
             "request_seq": last["request_seq"],
         }

@@ -879,8 +879,12 @@ Before pruning auxiliary traces, both agent and user-simulator archives record:
   `max_output_tokens` stop, or an empty text answer without tool calls, as
   `incomplete`. Unknown/missing stop reasons are not inferred. `not_flagged`
   does not mean the task passed. A final observed response with `incomplete` or
-  a token-limit finish reason also flags truncation, even if ACTF says `stop`;
-  an earlier truncated request followed by a completed request does not.
+  a token-limit finish reason also flags an incomplete answer, even if ACTF
+  says `stop`. With `--codex-chat-completions`, the proxy translates both
+  `length` and `content_filter` into `response.incomplete`. The response audit
+  records `token_limit` for the former and `content_filter` for the latter.
+  An earlier incomplete request followed by a completed request does not
+  trigger this exclusion.
   `actf_completion_audit` retains the original ACTF finding when overridden.
 - Explicit wire mismatches and these incomplete trajectories set
   `sft_eligibility.eligible=false`, excluding them from the agent aggregate.

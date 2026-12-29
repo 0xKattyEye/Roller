@@ -559,6 +559,16 @@ class BridgedProxyTests(unittest.TestCase):
         self.assertEqual(tools[0]["kind"], "codex_tools")
 
     def test_truncated_stream_triggers_training_audit_and_capture_rejection(self):
+        self._check_incomplete_stream("length", "max_output_tokens", "token_limit")
+
+    def test_filtered_stream_preserves_the_sft_exclusion_reason(self):
+        self._check_incomplete_stream(
+            "content_filter", "content_filter", "content_filter"
+        )
+
+    def _check_incomplete_stream(
+        self, finish_reason, response_reason, exclusion_reason
+    ):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -576,7 +586,7 @@ class BridgedProxyTests(unittest.TestCase):
                     {
                         "index": 0,
                         "delta": {"content": "Cut off mid-sentence"},
-                        "finish_reason": "length",
+                        "finish_reason": finish_reason,
                         "token_ids": [10, 11],
                         "logprobs": {
                             "content": [{"logprob": -0.5}, {"logprob": -0.25}]
@@ -643,7 +653,7 @@ class BridgedProxyTests(unittest.TestCase):
         self.assertEqual(events[-1]["response"]["status"], "incomplete")
         self.assertEqual(
             events[-1]["response"]["incomplete_details"],
-            {"reason": "max_output_tokens"},
+            {"reason": response_reason},
         )
 
         # Captured Responses decoding rejects the truncated stream as incomplete.
@@ -654,10 +664,10 @@ class BridgedProxyTests(unittest.TestCase):
         wire = read_jsonl(root / "wire.jsonl")
         self.assertEqual(wire[1]["kind"], "response_metadata")
         self.assertEqual(wire[1]["response_statuses"], ["incomplete"])
-        self.assertEqual(wire[1]["finish_reasons"], ["max_output_tokens"])
+        self.assertEqual(wire[1]["finish_reasons"], [response_reason])
 
         metadata: dict = {}
-        # Codex native ACTF has no max_output_tokens stop_reason on its own.
+        # The native trace can report a normal stop despite the incomplete response.
         trajectory = {
             "steps": [
                 {
@@ -671,14 +681,17 @@ class BridgedProxyTests(unittest.TestCase):
         }
         record_training_audits(metadata, trajectory, root / "wire.jsonl")
         self.assertEqual(metadata["response_completion_audit"]["status"], "incomplete")
-        self.assertEqual(metadata["response_completion_audit"]["reason"], "token_limit")
-        self.assertEqual(metadata["sft_eligibility"]["eligible"], False)
-        self.assertEqual(metadata["sft_eligibility"]["reason"], "token_limit")
         self.assertEqual(
-            sft_exclusion_reason({"status": "ok", "runtime": metadata}), "token_limit"
+            metadata["response_completion_audit"]["reason"], exclusion_reason
+        )
+        self.assertEqual(metadata["sft_eligibility"]["eligible"], False)
+        self.assertEqual(metadata["sft_eligibility"]["reason"], exclusion_reason)
+        self.assertEqual(
+            sft_exclusion_reason({"status": "ok", "runtime": metadata}),
+            exclusion_reason,
         )
         self.assertEqual(
-            read_jsonl(root / "token_ids.jsonl")[0]["finish_reason"], "length"
+            read_jsonl(root / "token_ids.jsonl")[0]["finish_reason"], finish_reason
         )
 
 
