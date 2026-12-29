@@ -48,6 +48,7 @@ from roller.sample_lifecycle import (
 )
 from roller.sample_metadata import (
     keeps_thinking,
+    tool_images_inline,
     trajectory_conversion_unavailable,
 )
 from roller.sandbox import SandboxRun
@@ -408,7 +409,7 @@ class Collector:
                             keep_thinking=keeps_thinking(metadata),
                             # Where the collection put a tool's images, so the
                             # window holds the prompt the model was served.
-                            images_inline=bool(metadata.get("tool_images_inline")),
+                            images_inline=tool_images_inline(metadata),
                         )
                         if sft_segments:
                             sft_path.unlink(missing_ok=True)

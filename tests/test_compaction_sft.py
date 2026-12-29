@@ -2990,3 +2990,186 @@ def test_replayed_text_that_differs_is_named_in_the_window_break(
         "role": "tool",
         "difference": "text",
     }
+
+
+def _finalize_claude_tool_image_sample(
+    run_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    inline: bool,
+    with_window_break: bool = False,
+) -> tuple[RunRequest, Path, dict]:
+    request = RunRequest(
+        index=0,
+        task=Task(
+            id="inline-image",
+            prompts=("describe",),
+            source_index=0,
+            harness="claude-code",
+        ),
+        model="claude",
+        timeout_seconds=30,
+    )
+    collector = Collector(CollectionConfig(run_dir=run_dir), lambda slot: None)
+    sample = collector._sample_dir(request)
+    sample.mkdir(parents=True)
+    calls = _tool_image_window(sample)
+    if with_window_break:
+        read = {
+            "content": "",
+            "tool_calls": [{"name": "Read", "arguments": {"path": "image.png"}}],
+        }
+        _actf(sample, read, "a pixel", "done")
+        changed_after = json.loads(json.dumps(calls[1]["context"]))
+        changed_after["messages"].extend(
+            [
+                {"role": "assistant", "content": [{"type": "text", "text": "edited"}]},
+                {"role": "user", "content": "finish"},
+            ]
+        )
+        calls.append(
+            _call(
+                5,
+                "root:session",
+                "anthropic-messages",
+                changed_after,
+                {"content": [{"type": "text", "text": "done"}]},
+            )
+        )
+    actf_path = sample / "trace_ACTF.json"
+    actf = json.loads(actf_path.read_text(encoding="utf-8"))
+    actf["schema_version"] = "ACTF_v1.0"
+    for step_id, step in enumerate(actf["steps"], start=1):
+        step["step_id"] = step_id
+    actf_path.write_text(json.dumps(actf), encoding="utf-8")
+    manifest = _capture(sample, "root:session", calls)
+    metadata: dict = {"capture": {"manifest": manifest}}
+    if inline:
+        metadata["tool_images_inline"] = True
+    monkeypatch.setattr("roller.run_outputs.validate_capture", lambda *_: None)
+    monkeypatch.setattr("roller.integrity.validate_capture", lambda *_: None)
+    result = collector._finalize_sample(
+        request,
+        sample,
+        "claude-code",
+        HarnessResult(
+            status="ok",
+            elapsed_seconds=0.1,
+            trace_path=str(sample / "trace.jsonl"),
+            trajectory_path=str(actf_path),
+            metadata=metadata,
+        ),
+        [],
+        "2026-10-15T00:00:00Z",
+    )
+    return request, sample, result
+
+
+def test_resume_strict_validation_accepts_inline_tool_images(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request, sample, result = _finalize_claude_tool_image_sample(
+        tmp_path, monkeypatch, inline=True
+    )
+    segment_path = sample / result["trajectory"]["sft_segments"][1]["path"]
+    original_record = json.loads(segment_path.read_text(encoding="utf-8"))
+    assert original_record["target_start_index"] == 4
+    assert original_record["messages"][3] == {
+        "role": "tool",
+        "tool_call_id": "call-1",
+        "content": [{"type": "text", "text": "Read image.png"}, IMAGE_PART],
+    }
+
+    assert validate_resumable_sample(sample, request, result) == []
+
+    # A segment previously rewritten to the split-image arrangement by an older
+    # resume is repaired back to the inline arrangement recorded in info.json.
+    split_record = build_compaction_segments(
+        sample,
+        "claude-code",
+        result["runtime"]["capture"]["manifest"],
+        images_inline=False,
+    )[1][1]
+    assert split_record["target_start_index"] == 5
+    segment_path.write_text(json.dumps(split_record), encoding="utf-8")
+    assert validate_resumable_sample(sample, request, result, rebuild_sft=True) == [
+        segment_path
+    ]
+    assert json.loads(segment_path.read_text(encoding="utf-8")) == original_record
+
+
+def test_resume_preserves_inline_tool_images_in_compaction_segments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request, sample, result = _finalize_claude_tool_image_sample(
+        tmp_path, monkeypatch, inline=True
+    )
+    segment_path = sample / result["trajectory"]["sft_segments"][1]["path"]
+    original_record = json.loads(segment_path.read_text(encoding="utf-8"))
+
+    # Resuming through Collector must reuse the sample without silently
+    # rewriting the inline tool image into a split user message.
+    invoked: list[str] = []
+
+    def unexpected_harness(slot: int) -> None:
+        invoked.append(f"slot-{slot}")
+        raise AssertionError("resumed sample should not rerun")
+
+    resumed = Collector(
+        CollectionConfig(run_dir=tmp_path, resume=True), unexpected_harness
+    ).collect([request])
+    assert invoked == []
+    assert [row["status"] for row in resumed] == ["skipped"]
+    assert json.loads(segment_path.read_text(encoding="utf-8")) == original_record
+    exported = [
+        json.loads(line)
+        for line in (tmp_path / "sft_segments.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert exported[1] == original_record
+
+
+def test_resume_keeps_split_tool_images_when_inline_not_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request, sample, result = _finalize_claude_tool_image_sample(
+        tmp_path, monkeypatch, inline=False
+    )
+    segment_path = sample / result["trajectory"]["sft_segments"][1]["path"]
+    original_record = json.loads(segment_path.read_text(encoding="utf-8"))
+    assert original_record["target_start_index"] == 5
+    assert original_record["messages"][3:5] == [
+        {"role": "tool", "tool_call_id": "call-1", "content": "Read image.png"},
+        {"role": "user", "content": [IMAGE_PART]},
+    ]
+    assert validate_resumable_sample(sample, request, result) == []
+    assert validate_resumable_sample(sample, request, result, rebuild_sft=True) == []
+    assert json.loads(segment_path.read_text(encoding="utf-8")) == original_record
+
+
+def test_resume_does_not_rerun_inline_tool_image_window_break(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request, sample, result = _finalize_claude_tool_image_sample(
+        tmp_path, monkeypatch, inline=True, with_window_break=True
+    )
+    assert result["trajectory"]["sft_segments"][2]["window_break"] == {
+        "reason": "message_differs",
+        "message_index": 4,
+        "role": "assistant",
+        "difference": "text",
+    }
+
+    invoked: list[str] = []
+
+    def unexpected_harness(slot: int) -> None:
+        invoked.append(f"slot-{slot}")
+        raise AssertionError("resumed sample should not rerun")
+
+    resumed = Collector(
+        CollectionConfig(run_dir=tmp_path, resume=True), unexpected_harness
+    ).collect([request])
+    assert invoked == []
+    assert [row["status"] for row in resumed] == ["skipped"]
+    assert validate_resumable_sample(sample, request, result) == []
