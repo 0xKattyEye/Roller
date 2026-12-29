@@ -377,6 +377,24 @@ class GraderRetryTests(unittest.TestCase):
         self.assertEqual(grade.call_count, 2)
         self.assertEqual(bench["scores"], {"overall_score": 1.0})
 
+    def test_workspace_only_grading_skips_transcript_preparation(self) -> None:
+        session = FakeSession()
+        session.prepare_transcript_for_grading = mock.Mock(
+            side_effect=RuntimeError("transcript export failed")
+        )
+        spec = GradeSpec(
+            "def grade(workspace_path): return {'overall_score': 1.0}",
+            needs_transcript=False,
+        )
+        bench, grade, delays, _ = self._run(
+            [GradeOutcome({"overall_score": 1.0}, 0.1)], spec=spec, session=session
+        )
+
+        session.prepare_transcript_for_grading.assert_not_called()
+        self.assertEqual((grade.call_count, delays), (1, []))
+        self.assertIsNone(grade.call_args.kwargs["transcript_container_path"])
+        self.assertEqual(bench["scores"], {"overall_score": 1.0})
+
     def test_a_grader_that_failed_after_ten_minutes_is_not_run_again(self) -> None:
         bench, grade, delays, _ = self._run(
             [_failure("official test script timed out", elapsed=3300.0)]
