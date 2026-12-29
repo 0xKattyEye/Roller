@@ -117,7 +117,7 @@ def _decode_captured_response(
         elif encoding not in {"", "identity"}:
             raise ValueError("unsupported response content encoding")
         output = decode_response(protocol, payload, completion.get("content_type", ""))
-    except (OSError, ValueError, KeyError, TypeError, zlib.error) as exc:
+    except (OSError, EOFError, ValueError, KeyError, TypeError, zlib.error) as exc:
         errors.append(str(exc))
     if output is not None and (
         not isinstance(output.get("id"), str) or not output["id"]
