@@ -16,6 +16,13 @@ from typing import Any
 # The path of the API this module translates, below the API base.
 ROUTE = "/responses"
 
+# Chat Completions finish reasons that map to an incomplete Responses terminal
+# event rather than ``response.completed``.
+INCOMPLETE_REASONS = {
+    "length": "max_output_tokens",
+    "content_filter": "content_filter",
+}
+
 
 def _functions(tools: list[dict[str, Any]]) -> dict[str, tuple[str | None, dict]]:
     """The function tools of a request, by the name the model sees.
@@ -149,6 +156,7 @@ class Stream:
         # tool call's index.
         self.item: dict[str, Any] | None = None
         self.key: str | int | None = None
+        self.finish_reason: str | None = None
         self.usage: dict[str, Any] = {}
 
     def _close(self) -> list[dict[str, Any]]:
@@ -263,18 +271,31 @@ class Stream:
                             function["arguments"],
                         )
                     )
+            finish_reason = choice.get("finish_reason")
+            if isinstance(finish_reason, str) and finish_reason:
+                self.finish_reason = finish_reason
         return events
 
     def finish(self) -> list[dict[str, Any]]:
+        if self.response is None:
+            return []
+        reason = INCOMPLETE_REASONS.get(self.finish_reason or "")
+        if reason and self.item is not None and "status" in self.item:
+            self.item["status"] = "incomplete"
         events = self._close()
-        self.response.update(
-            status="completed",
-            usage={
-                "input_tokens": self.usage.get("prompt_tokens") or 0,
-                "input_tokens_details": {"cached_tokens": 0},
-                "output_tokens": self.usage.get("completion_tokens") or 0,
-                "output_tokens_details": {"reasoning_tokens": 0},
-                "total_tokens": self.usage.get("total_tokens") or 0,
-            },
-        )
+        usage = {
+            "input_tokens": self.usage.get("prompt_tokens") or 0,
+            "input_tokens_details": {"cached_tokens": 0},
+            "output_tokens": self.usage.get("completion_tokens") or 0,
+            "output_tokens_details": {"reasoning_tokens": 0},
+            "total_tokens": self.usage.get("total_tokens") or 0,
+        }
+        if reason:
+            self.response.update(
+                status="incomplete",
+                incomplete_details={"reason": reason},
+                usage=usage,
+            )
+            return [*events, {"type": "response.incomplete", "response": self.response}]
+        self.response.update(status="completed", usage=usage)
         return [*events, {"type": "response.completed", "response": self.response}]

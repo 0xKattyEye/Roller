@@ -10,7 +10,9 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 from roller import responses_bridge
 from roller.capture import read_jsonl
+from roller.model_protocols import responses_response
 from roller.responses_bridge import Stream, chat_request
+from roller.trajectory_audit import record_training_audits, sft_exclusion_reason
 from roller.wire_trace import WireTraceProxy
 
 EXEC = {
@@ -319,6 +321,167 @@ class StreamTests(unittest.TestCase):
             (3, 7),
         )
 
+    def test_incomplete_finish_reasons_emit_response_incomplete(self):
+        for finish_reason, expected_reason in (
+            ("length", "max_output_tokens"),
+            ("content_filter", "content_filter"),
+        ):
+            with self.subTest(finish_reason=finish_reason):
+                chunks = [
+                    {
+                        "id": "chat-1",
+                        "model": "glm",
+                        "choices": [{"index": 0, "delta": {"role": "assistant"}}],
+                    },
+                    {"choices": [{"index": 0, "delta": {"reasoning": "Thinking"}}]},
+                    {
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": {"content": "Partial"},
+                                "finish_reason": finish_reason,
+                            }
+                        ]
+                    },
+                    {
+                        "choices": [],
+                        "usage": {
+                            "prompt_tokens": 3,
+                            "completion_tokens": 2,
+                            "total_tokens": 5,
+                        },
+                    },
+                ]
+                stream = Stream(RESPONSES_REQUEST)
+                events = [event for chunk in chunks for event in stream.feed(chunk)]
+                events += stream.finish()
+
+                terminal = events[-1]
+                self.assertEqual(terminal["type"], "response.incomplete")
+                response = terminal["response"]
+                self.assertEqual(response["status"], "incomplete")
+                self.assertEqual(
+                    response["incomplete_details"], {"reason": expected_reason}
+                )
+                self.assertEqual(response["output"][0]["type"], "reasoning")
+                self.assertEqual(response["output"][1]["status"], "incomplete")
+                self.assertEqual(events[-2]["type"], "response.output_item.done")
+                self.assertEqual(events[-2]["item"]["status"], "incomplete")
+                self.assertEqual(
+                    (
+                        response["usage"]["input_tokens"],
+                        response["usage"]["output_tokens"],
+                    ),
+                    (3, 2),
+                )
+
+    def test_reasoning_only_truncation_and_empty_stream_finish_cleanly(self):
+        chunks = [
+            {
+                "id": "chat-1",
+                "model": "glm",
+                "choices": [{"index": 0, "delta": {"role": "assistant"}}],
+            },
+            {
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {"reasoning": "Still thinking..."},
+                        "finish_reason": "length",
+                    }
+                ]
+            },
+        ]
+        stream = Stream(RESPONSES_REQUEST)
+        events = [event for chunk in chunks for event in stream.feed(chunk)]
+        events += stream.finish()
+
+        self.assertEqual(events[-1]["type"], "response.incomplete")
+        response = events[-1]["response"]
+        self.assertEqual(response["status"], "incomplete")
+        self.assertEqual(
+            response["incomplete_details"], {"reason": "max_output_tokens"}
+        )
+        self.assertEqual(
+            response["output"][0]["content"],
+            [{"type": "reasoning_text", "text": "Still thinking..."}],
+        )
+
+        # An empty upstream stream closes without crashing.
+        self.assertEqual(Stream(RESPONSES_REQUEST).finish(), [])
+
+    def test_truncated_function_call_marks_only_the_cut_item_incomplete(self):
+        chunks = [
+            {
+                "id": "chat-1",
+                "model": "glm",
+                "choices": [{"index": 0, "delta": {"role": "assistant"}}],
+            },
+            {"choices": [{"index": 0, "delta": {"content": "Running tool."}}]},
+            {
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": "call-cut",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "exec_command",
+                                        "arguments": '{"cmd": "echo',
+                                    },
+                                }
+                            ]
+                        },
+                        "finish_reason": "length",
+                    }
+                ]
+            },
+        ]
+        stream = Stream(RESPONSES_REQUEST)
+        events = [event for chunk in chunks for event in stream.feed(chunk)]
+        events += stream.finish()
+
+        self.assertEqual(events[-1]["type"], "response.incomplete")
+        response = events[-1]["response"]
+        self.assertEqual(response["status"], "incomplete")
+        self.assertEqual(
+            response["incomplete_details"], {"reason": "max_output_tokens"}
+        )
+        message, call = response["output"]
+        self.assertEqual(message["status"], "completed")
+        self.assertEqual(call["status"], "incomplete")
+        self.assertEqual(call["arguments"], '{"cmd": "echo')
+
+    def test_normal_stop_remains_completed_without_incomplete_details(self):
+        chunks = [
+            {
+                "id": "chat-1",
+                "model": "glm",
+                "choices": [{"index": 0, "delta": {"role": "assistant"}}],
+            },
+            {
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {"content": "Done."},
+                        "finish_reason": "stop",
+                    }
+                ]
+            },
+        ]
+        stream = Stream(RESPONSES_REQUEST)
+        events = [event for chunk in chunks for event in stream.feed(chunk)]
+        events += stream.finish()
+
+        self.assertEqual(events[-1]["type"], "response.completed")
+        response = events[-1]["response"]
+        self.assertEqual(response["status"], "completed")
+        self.assertNotIn("incomplete_details", response)
+        self.assertEqual(response["output"][0]["status"], "completed")
+
 
 class BridgedProxyTests(unittest.TestCase):
     """Codex served by a Chat Completions upstream."""
@@ -394,6 +557,129 @@ class BridgedProxyTests(unittest.TestCase):
         # The tools Codex sent are still captured from its own request.
         tools = read_jsonl(root / "tools_capture.jsonl")
         self.assertEqual(tools[0]["kind"], "codex_tools")
+
+    def test_truncated_stream_triggers_training_audit_and_capture_rejection(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        truncated_chunks = [
+            {
+                "id": "chat-trunc",
+                "model": "glm",
+                "prompt_token_ids": [1, 2, 3],
+                "choices": [
+                    {"index": 0, "delta": {"role": "assistant", "content": ""}}
+                ],
+            },
+            {
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {"content": "Cut off mid-sentence"},
+                        "finish_reason": "length",
+                        "token_ids": [10, 11],
+                        "logprobs": {
+                            "content": [{"logprob": -0.5}, {"logprob": -0.25}]
+                        },
+                    }
+                ]
+            },
+            {
+                "choices": [],
+                "usage": {
+                    "prompt_tokens": 3,
+                    "completion_tokens": 2,
+                    "total_tokens": 5,
+                },
+            },
+        ]
+        stream = b"".join(
+            f"data: {json.dumps(chunk)}\n\n".encode() for chunk in truncated_chunks
+        )
+
+        class Upstream(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(stream) + 14))
+                self.end_headers()
+                self.wfile.write(stream + b"data: [DONE]\n\n")
+
+        upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+        upstream.daemon_threads = True
+        thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(upstream.server_close)
+        self.addCleanup(upstream.shutdown)
+        proxy = WireTraceProxy(
+            f"http://127.0.0.1:{upstream.server_port}/v1",
+            root / "wire.jsonl",
+            mode="full",
+            chat_bridge=responses_bridge,
+            token_ids_path=root / "token_ids.jsonl",
+        )
+        proxy.start()
+        self.addCleanup(proxy.stop)
+
+        request = Request(
+            proxy.proxy_base_url + "/responses",
+            data=json.dumps(RESPONSES_REQUEST).encode(),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer k"},
+        )
+        with build_opener(ProxyHandler({})).open(request, timeout=5) as response:
+            raw_payload = response.read()
+
+        events = [
+            json.loads(line[5:])
+            for line in raw_payload.decode().splitlines()
+            if line.startswith("data:")
+        ]
+        self.assertEqual(events[-1]["type"], "response.incomplete")
+        self.assertEqual(events[-1]["response"]["status"], "incomplete")
+        self.assertEqual(
+            events[-1]["response"]["incomplete_details"],
+            {"reason": "max_output_tokens"},
+        )
+
+        # Captured Responses decoding rejects the truncated stream as incomplete.
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            responses_response(raw_payload, "text/event-stream")
+
+        # Response metadata and training audits exclude the truncated rollout from SFT.
+        wire = read_jsonl(root / "wire.jsonl")
+        self.assertEqual(wire[1]["kind"], "response_metadata")
+        self.assertEqual(wire[1]["response_statuses"], ["incomplete"])
+        self.assertEqual(wire[1]["finish_reasons"], ["max_output_tokens"])
+
+        metadata: dict = {}
+        # Codex native ACTF has no max_output_tokens stop_reason on its own.
+        trajectory = {
+            "steps": [
+                {
+                    "assistant_content": {
+                        "content": "Cut off mid-sentence",
+                        "tool_calls": [],
+                    },
+                    "metric": {"stop_reason": "stop"},
+                }
+            ]
+        }
+        record_training_audits(metadata, trajectory, root / "wire.jsonl")
+        self.assertEqual(metadata["response_completion_audit"]["status"], "incomplete")
+        self.assertEqual(metadata["response_completion_audit"]["reason"], "token_limit")
+        self.assertEqual(metadata["sft_eligibility"]["eligible"], False)
+        self.assertEqual(metadata["sft_eligibility"]["reason"], "token_limit")
+        self.assertEqual(
+            sft_exclusion_reason({"status": "ok", "runtime": metadata}), "token_limit"
+        )
+        self.assertEqual(
+            read_jsonl(root / "token_ids.jsonl")[0]["finish_reason"], "length"
+        )
 
 
 if __name__ == "__main__":
