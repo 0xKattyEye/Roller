@@ -6,6 +6,7 @@ Notable changes to Roller. Versions follow the tags of this repository and the `
 
 ### Fixed
 
+- OpenAI Responses capture preserves Unicode line separators in streamed text and recognizes streams that use carriage returns between events.
 - `roller bench report` keeps samples that failed before grading in the overall and category averages when a JSONL task contains Unicode line breaks. Rerun the report on existing runs to refresh the scores.
 - With `--codex-chat-completions`, Roller now reports streams that end with `length` or `content_filter` as incomplete. If this is the final response, Roller excludes the sample from SFT exports and records `token_limit` or `content_filter`, respectively. The fix applies to new collections.
 - `roller collect --resume` now preserves the recorded `--claude-tool-images-inline` placement when validating or rebuilding compaction SFT segments. Previously, resume rebuilt those windows with `images_inline=False`, overwriting inline tool images with a synthetic user image message or forcing a rerun when a later `window_break` shifted message indices. Existing runs collected with `--claude-tool-images-inline` can be resumed to repair segments rewritten by an earlier resume.
