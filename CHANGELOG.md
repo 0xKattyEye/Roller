@@ -6,6 +6,7 @@ Notable changes to Roller. Versions follow the tags of this repository and the `
 
 ### Fixed
 
+- With `--claude-chat-completions`, `--claude-unique-tool-ids` now repairs repeated tool IDs in both streamed and non-streamed replies. Captured calls use the same IDs that Claude Code receives.
 - When the OpenClaw transcript SDK is unavailable, Roller now reads the latest reply even if its text contains Unicode line separators.
 - OpenAI Responses capture preserves Unicode line separators in streamed text and recognizes streams that use carriage returns between events.
 - `roller bench report` keeps samples that failed before grading in the overall and category averages when a JSONL task contains Unicode line breaks. Rerun the report on existing runs to refresh the scores.
