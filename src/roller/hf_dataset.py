@@ -564,6 +564,17 @@ def sample_row(
     }
 
 
+def _result_names(row: Mapping[str, Any], source: Path, rules: Rules) -> list[str]:
+    """List the published result paths without copying the files into a temporary run."""
+    results = Path(row["sample"]) / "results"
+    names = set()
+    for filename in row["files"]:
+        target = rules.file_path((source / "results" / filename).as_posix())
+        if target is not None and target.is_relative_to(results):
+            names.add(target.relative_to(results).as_posix())
+    return sorted(names)
+
+
 def _parts(run_dir: Path) -> dict[str, list[Path]]:
     """Group the sample directories of a run by Harness and model.
 
@@ -832,6 +843,10 @@ def export_run(
                 )
                 for path in sorted(destination.glob("samples/*/*/info.json"))
             ]
+            if not runs:
+                for row in part:
+                    source = source_samples[row["sample"]].relative_to(run_dir)
+                    row["files"] = _result_names(row, source, rules)
             table = output / DATA_DIR / f"{name}.jsonl"
             table.parent.mkdir(parents=True, exist_ok=True)
             with table.open("w", encoding="utf-8") as writer:

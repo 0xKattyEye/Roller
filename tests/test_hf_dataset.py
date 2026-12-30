@@ -380,6 +380,28 @@ class HuggingFaceExportTests(unittest.TestCase):
             self.assertIsNone(failed["messages"])
             self.assertEqual(failed["steps"], 0)
 
+    def test_result_file_names_follow_export_rules_with_or_without_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run = _run(root)
+            results = run / "samples" / DIR_A / "00000000_chat__run_01/results"
+            (results / "trial-17").mkdir()
+            (results / "trial-17/report.txt").write_text("ok")
+            rules = Rules(
+                replace=((re.compile(r"/results/trial-17/"), "/results/release/"),),
+                exclude=("samples/*/results/chart.png",),
+            )
+
+            for runs in (False, True):
+                with self.subTest(runs=runs):
+                    output = root / ("full" if runs else "tables")
+                    _export(run, output, rules, runs=runs)
+                    self.assertEqual(
+                        _rows(output, PART_A)[0]["files"],
+                        ["answer.md", "release/report.txt"],
+                    )
+                    self.assertEqual((output / "runs").exists(), runs)
+
     def test_run_directories_are_written_on_request(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "dataset"

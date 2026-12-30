@@ -375,6 +375,7 @@ def _collect(args: argparse.Namespace) -> int:
             "agent_harnesses": sorted(agent_harnesses),
             "simulator_harnesses": sorted(simulator_harnesses),
             "tasks": str(tasks_snapshot or resolution.tasks_path),
+            **({"id_key": args.id_key} if args.id_key != "id" else {}),
             "bench": (
                 {**resolution.bench_context, "tasks_snapshot": "tasks.jsonl"}
                 if resolution.bench_context is not None
