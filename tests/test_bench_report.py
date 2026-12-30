@@ -561,6 +561,39 @@ class BenchReportCommandTests(unittest.TestCase):
             [("model-a", 1.0), ("model-b", 0.0)],
         )
 
+    def test_report_uses_collected_task_ids_for_failed_samples(self) -> None:
+        bench = {
+            "name": "wildclawbench",
+            "category": "alpha",
+            "grade": {"code": GRADER},
+        }
+        tasks = self.run_dir.parent / "tasks.json"
+        self._sample("scored", score=1.0)
+        for task in ("0", "padded", "task_00000003", "plain"):
+            self._sample(task, status="error")
+
+        for config in ({}, {"id_key": "case_number"}):
+            key = config.get("id_key", "id")
+            with self.subTest(id_key=key):
+                rows = [
+                    {key: "scored", "prompt": "x", "bench": bench},
+                    {key: 0, "prompt": "x", "bench": bench},
+                    {key: " padded ", "prompt": "x", "bench": bench},
+                    {"prompt": "x", "bench": bench},
+                    {key: "plain", "prompt": "x"},
+                ]
+                tasks.write_text(json.dumps(rows), encoding="utf-8")
+                self._info(total=5, bench=False, tasks=str(tasks), **config)
+
+                report = json.loads(self._cli_stdout("--json"))
+                self.assertEqual(
+                    [row["task_id"] for row in report["tasks"]],
+                    ["scored", "0", "padded", "task_00000003"],
+                )
+                self.assertEqual(report["unscored_count"], 3)
+                self.assertEqual(report["average"], 0.25)
+                self.assertEqual(report["categories"]["alpha"]["average"], 0.25)
+
     def test_bench_report_keeps_failed_samples_across_task_manifest_formats(
         self,
     ) -> None:
