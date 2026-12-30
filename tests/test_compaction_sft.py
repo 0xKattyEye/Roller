@@ -12,6 +12,7 @@ from roller.compaction_parsers import _anthropic_message, _responses_item
 from roller.compaction_sft import (
     _assistant_signature,
     _signature_matches,
+    _tool_arguments_match,
     build_compaction_segments,
     export_compaction_segments,
     has_main_compaction,
@@ -182,6 +183,11 @@ def test_harness_filled_tool_default_still_binds_to_its_step() -> None:
     )
 
 
+def test_nested_tool_arguments_distinguish_booleans_from_numbers() -> None:
+    assert not _tool_arguments_match('{"flags":[true]}', '{"flags":[1.0]}')
+    assert _tool_arguments_match('{"limits":[1]}', '{"limits":[1.0]}')
+
+
 def test_claude_tool_default_does_not_block_compaction_export(tmp_path: Path) -> None:
     root = "root:session"
     native_edit = {
@@ -264,8 +270,12 @@ def test_claude_tool_default_does_not_block_compaction_export(tmp_path: Path) ->
     assert arguments == {"path": "a.py"}
 
 
-def _replay_window(tmp_path: Path, replayed_input: dict) -> list[dict]:
+def _replay_window(
+    tmp_path: Path, replayed_input: dict, *, sent_input: dict | None = None
+) -> list[dict]:
     """One window after a boundary whose first target is replayed in the next prompt."""
+    if sent_input is None:
+        sent_input = {"path": "a.py"}
     root = "root:session"
     native_edit = {
         "content": "edit",
@@ -343,7 +353,6 @@ def _replay_window(tmp_path: Path, replayed_input: dict) -> list[dict]:
             before,
             {"content": [{"type": "text", "text": "ACK"}]},
         ),
-        # The model sent neither replace_all nor the Harness's key order.
         _call(
             4,
             root,
@@ -356,7 +365,7 @@ def _replay_window(tmp_path: Path, replayed_input: dict) -> list[dict]:
                         "type": "tool_use",
                         "id": "call_1",
                         "name": "Edit",
-                        "input": {"path": "a.py"},
+                        "input": sent_input,
                     },
                 ]
             },
@@ -397,6 +406,23 @@ def test_replayed_tool_arguments_do_not_split_a_window(tmp_path: Path) -> None:
 def test_rewritten_tool_argument_still_splits_a_window(tmp_path: Path) -> None:
     records = _replay_window(tmp_path, {"replace_all": False, "path": "other.py"})
     assert len(records) == 3
+
+
+def test_replayed_zero_cannot_replace_a_boolean_target(tmp_path: Path) -> None:
+    records = _replay_window(
+        tmp_path,
+        {"path": "a.py", "replace_all": 0},
+        sent_input={"path": "a.py", "replace_all": False},
+    )
+    assert len(records) == 3
+    edit = records[1]["messages"][-1]["tool_calls"][0]
+    assert json.loads(edit["function"]["arguments"])["replace_all"] is False
+
+
+def test_zero_does_not_bind_to_a_boolean_in_the_native_step(tmp_path: Path) -> None:
+    sent = {"path": "a.py", "replace_all": 0}
+    with pytest.raises(SFTConversionError, match="tool call arguments differ"):
+        _replay_window(tmp_path, sent, sent_input=sent)
 
 
 def test_terminal_openclaw_compaction_keeps_linear_export(tmp_path: Path) -> None:

@@ -250,8 +250,13 @@ def _tool_arguments_match(observed: str, native: str) -> bool:
 
     if observed == native:
         return True
+    # Python equates False with 0 and True with 1. Wrap JSON numbers in
+    # tuples so even nested values stay distinct from booleans, while 1 == 1.0.
+    decoder = json.JSONDecoder(
+        parse_int=lambda n: (int(n),), parse_float=lambda n: (float(n),)
+    )
     try:
-        sent, recorded = json.loads(observed), json.loads(native)
+        sent, recorded = decoder.decode(observed), decoder.decode(native)
     except (TypeError, ValueError):
         return False
     if not isinstance(sent, dict) or not isinstance(recorded, dict):
