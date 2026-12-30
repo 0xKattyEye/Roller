@@ -44,6 +44,12 @@ class Rules:
     exclude: tuple[str, ...] = ()
     forbid: tuple[re.Pattern[str], ...] = ()
 
+    def file_path(self, relative: str) -> Path | None:
+        """Return the published path of a run file, or None if excluded."""
+        if any(fnmatch.fnmatch(relative, pattern) for pattern in self.exclude):
+            return None
+        return Path(_export_path(relative, self))
+
 
 @dataclass(frozen=True)
 class Redaction:
@@ -489,9 +495,7 @@ def _copy_files(
     found: list[str] = []
     for source in files:
         relative = source.relative_to(run_dir).as_posix()
-        if any(fnmatch.fnmatch(relative, pattern) for pattern in rules.exclude):
-            continue
-        found += _copy_file(
-            source, destination / _export_path(relative, rules), rules, relative
-        )
+        target = rules.file_path(relative)
+        if target is not None:
+            found += _copy_file(source, destination / target, rules, relative)
     return found
