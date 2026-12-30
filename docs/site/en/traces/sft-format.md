@@ -105,6 +105,10 @@ row records its text verbatim. Any other extra root Call, or a synthetic
 assistant step without a Call, makes SFT export unavailable; raw trace and
 Calls remain. Tool-call IDs that a Harness rewrites when replaying history do not
 start a new segment; a segment keeps the IDs from its latest prompt.
+In the Git version after 0.8.1, replaying a tool argument as `0` when the
+model sent `false` starts a new segment and preserves the original target.
+The same mismatch against an ACTF step makes SFT export unavailable.
+Equivalent numbers such as `1` and `1.0` still match.
 Opaque prompt content, such as encrypted reasoning, makes SFT export for the
 compacted sample unavailable rather than silently changing the model input.
 
