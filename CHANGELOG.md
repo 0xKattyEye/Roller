@@ -12,8 +12,10 @@ Notable changes to Roller. Versions follow the tags of this repository and the `
 - Codex skips subagent and internal session files even when they omit the parent thread ID. An empty or truncated sibling file no longer prevents Roller from finding the main session.
 - New SkillsBench runs treat non-finite verifier rewards as grading failures. To apply the fix to an older experiment, start a new run and regenerate any exported task list.
 - With `--claude-chat-completions`, `--claude-unique-tool-ids` now repairs repeated tool IDs in both streamed and non-streamed replies. Captured calls use the same IDs that Claude Code receives.
+- Claude Code now runs `runtime.setup` in the task workspace in remote sandboxes, so relative paths resolve to staged files.
 - When the OpenClaw transcript SDK is unavailable, Roller now reads the latest reply even if its text contains Unicode line separators.
 - OpenAI Responses capture preserves Unicode line separators in streamed text and recognizes streams that use carriage returns between events.
+- A truncated gzip response no longer prevents Roller from writing the capture manifest or exporting other complete calls from the same attempt.
 - `roller bench report` keeps samples that failed before grading in the overall and category averages when a JSONL task contains Unicode line breaks. Rerun the report on existing runs to refresh the scores.
 - `roller bench report` keeps failed samples with integer, whitespace-padded or generated task IDs in the overall and category averages. New runs also record a custom `--id-key` for reporting.
 - With `--codex-chat-completions`, Roller now reports streams that end with `length` or `content_filter` as incomplete. If this is the final response, Roller excludes the sample from SFT exports and records `token_limit` or `content_filter`, respectively. The fix applies to new collections.

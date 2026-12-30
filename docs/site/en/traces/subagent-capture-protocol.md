@@ -48,6 +48,9 @@ A Call is exportable only when the model response ended normally, the input and 
 An abnormal Chat Completions response that has only the tool_calls finish marker and no actual tool-call
 ID/name is also marked partial and barred from export. Unattributed, failed, and interrupted requests remain in the attempt's calls and raw
 evidence. The overall capture status can be partial while still containing complete, exportable calls.
+In the Git version after 0.8.1, a truncated gzip response makes its Call
+unavailable for export. Roller still writes the attempt manifest and keeps
+the other complete Calls available.
 
 ## Relation semantics
 

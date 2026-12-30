@@ -253,6 +253,26 @@ class SandboxAgentTests(unittest.TestCase):
 
             self.assertEqual(box.uploads, [(str(workspace), "/roller/workspace", True)])
 
+    def test_setup_commands_run_in_the_configured_workspace(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            box = FakeBox()
+            request = _request()
+            commands = ("mkdir cache", "touch cache/ready")
+            task = dataclasses.replace(request.task, setup_commands=commands)
+            agent, _, _ = _agent(
+                Path(folder),
+                box,
+                config=ClaudeCodeConfig(workspace_container_path="/work/project"),
+                request=dataclasses.replace(request, task=task),
+            )
+
+            agent.start({}, None)
+
+            for command in commands:
+                self.assertIn(
+                    (["/bin/bash", "-lc", command], "/work/project"), box.commands
+                )
+
     def test_version_comes_from_the_mounted_binary(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             box = FakeBox()
