@@ -213,7 +213,7 @@ Each Agent or Simulator runs in an isolated disposable container and does not re
 
 - Inputs are read-only and keep their Task Bundle relative paths.
 - Context files are copied to their declared task paths. For Claude Code to discover project instructions automatically, name the target `CLAUDE.md`.
-- `runtime.setup` runs before the first turn.
+- `runtime.setup` runs in the task workspace after inputs are staged and before the first turn. For remote sandboxes, use the Git version after 0.8.1 to get this working directory.
 - The output directory remains writable and is collected into the sample `results/` directory.
 
 Predefined multi-turn messages continue one Claude Code session, so conversation history and workspace files remain available in later turns.
