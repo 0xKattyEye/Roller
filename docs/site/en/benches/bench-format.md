@@ -99,7 +99,7 @@ standard task fields:
 | `kwargs` | `{}` | Extra arguments passed to the entry function |
 | `env` | `[]` | Environment variable names to pass from the host into the grading container |
 | `timeout_seconds` | `120` | Grading timeout, 1 to 3600 |
-| `needs_transcript` | `true` | Whether the session record must be passed to the grader |
+| `needs_transcript` | `true` | Set to `false` to skip preparing and passing the session record when the grader only needs workspace files |
 | `workspace_path` | harness default | Absolute workspace path in the container, also the base for collecting files |
 | `transcript_path` | derived automatically | Set only when the harness cannot report the session file location itself |
 | `score_key` | `overall_score` | Key in the grader return value that is used as the total score |
