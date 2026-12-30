@@ -580,11 +580,13 @@ above, and also with `--no-redact`:
 
 | Key | Effect |
 | --- | --- |
-| `replace` | Replaces every match of the regular expression `pattern` with `with`, line by line, in every UTF-8 text file |
-| `exclude` | With `--include-runs`, leaves out the files whose path inside the run matches the glob; `*` also matches `/` |
+| `replace` | Replaces matches of the regular expression `pattern` with `with` in paths and in each line of UTF-8 text files |
+| `exclude` | Omits matching result paths from the `files` column and, with `--include-runs`, omits matching files from the copy. Globs match the original run-relative path and `*` also matches `/` |
 | `forbid` | Stops the export and names the file and line when a line still matches the regular expression after replacement |
 
-Binary files are copied unchanged. The sessions and the tables are built from
+The default export lists result paths after exclusions and replacements without
+copying the result files. Binary file contents are copied unchanged with
+`--include-runs`. The sessions and the tables are built from
 the redacted files, so every replacement also applies to them.
 
 Upload the folder with the Hugging Face CLI:

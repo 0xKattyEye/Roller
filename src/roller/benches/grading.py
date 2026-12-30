@@ -434,6 +434,8 @@ def transcript_container_path(
     can pin the path via ``GradeSpec.transcript_path``.
     """
 
+    if spec is not None and not spec.needs_transcript:
+        return None
     if spec is not None and spec.transcript_path:
         return spec.transcript_path
     prepare = getattr(session, "prepare_transcript_for_grading", None)

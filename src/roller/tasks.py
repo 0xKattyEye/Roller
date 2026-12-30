@@ -493,6 +493,13 @@ def _legacy_persona_context(
     )
 
 
+def task_id_from_row(row: dict[str, Any], index: int, id_key: str) -> str | None:
+    value = row.get(id_key, f"task_{index:08d}")
+    if not isinstance(value, (str, int)):
+        return None
+    return str(value).strip() or None
+
+
 def load_tasks(
     path: Path,
     *,
@@ -515,12 +522,11 @@ def load_tasks(
             raise TaskFormatError(
                 f"task {index}: unsupported schema_version {schema_version!r}; expected {TASK_SCHEMA_V1!r}"
             )
-        task_id_value = row.get(id_key, f"task_{index:08d}")
-        if not isinstance(task_id_value, (str, int)) or not str(task_id_value).strip():
+        task_id = task_id_from_row(row, index, id_key)
+        if task_id is None:
             raise TaskFormatError(
                 f"task {index}: {id_key!r} must be a non-empty string or integer"
             )
-        task_id = str(task_id_value).strip()
         if task_id in seen_ids:
             raise TaskFormatError(f"task {index}: duplicate task id {task_id!r}")
         seen_ids.add(task_id)
