@@ -99,7 +99,7 @@ standard task fields:
 | `kwargs` | `{}` | Extra arguments passed to the entry function |
 | `env` | `[]` | Environment variable names to pass from the host into the grading container |
 | `timeout_seconds` | `120` | Grading timeout, 1 to 3600 |
-| `needs_transcript` | `true` | Whether the session record must be passed to the grader |
+| `needs_transcript` | `true` | Set to `false` to skip preparing and passing the session record when the grader only needs workspace files |
 | `workspace_path` | harness default | Absolute workspace path in the container, also the base for collecting files |
 | `transcript_path` | derived automatically | Set only when the harness cannot report the session file location itself |
 | `score_key` | `overall_score` | Key in the grader return value that is used as the total score |
@@ -175,6 +175,12 @@ For samples that failed before grading, the report looks up the grader and
 category in the run's `tasks.jsonl` or the original `--tasks` file. If a JSONL
 string contains U+0085, U+2028 or U+2029, rerun the report with the Git version
 after 0.8.1 to include those failures in the overall and category averages.
+
+The same version matches integer IDs, trims whitespace around IDs and uses
+the original row index when an ID is missing. For existing runs that used
+the default ID field, rerun the report with the task list available.
+New runs record a custom `--id-key` in `info.json`. If an older run has no
+record of that option, the report assumes the field was `id`.
 
 Markdown and CSV are available on Roller's `main` branch. Until a release includes
 them, follow the [source installation instructions](../start/getting-started.md#install-roller)

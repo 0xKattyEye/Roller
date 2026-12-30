@@ -11,7 +11,7 @@ from typing import Any
 from roller.benches import get_bench
 from roller.benches.report import build_report, mean_aggregate
 from roller.storage import atomic_write_json
-from roller.tasks import TaskFormatError
+from roller.tasks import TaskFormatError, task_id_from_row
 
 logger = logging.getLogger(__name__)
 
@@ -44,10 +44,14 @@ def task_rows(
                 rows = [json.loads(line) for line in text.split("\n") if line.strip()]
             except json.JSONDecodeError:
                 continue
+        id_key = configuration.get("id_key", "id")
+        if not isinstance(id_key, str):
+            id_key = "id"
         return {
-            row["id"]: row
-            for row in rows
-            if isinstance(row, dict) and isinstance(row.get("id"), str)
+            task_id: row
+            for index, row in enumerate(rows)
+            if isinstance(row, dict)
+            and (task_id := task_id_from_row(row, index, id_key)) is not None
         }
     return {}
 

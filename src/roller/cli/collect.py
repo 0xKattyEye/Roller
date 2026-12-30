@@ -375,6 +375,7 @@ def _collect(args: argparse.Namespace) -> int:
             "agent_harnesses": sorted(agent_harnesses),
             "simulator_harnesses": sorted(simulator_harnesses),
             "tasks": str(tasks_snapshot or resolution.tasks_path),
+            **({"id_key": args.id_key} if args.id_key != "id" else {}),
             "bench": (
                 {**resolution.bench_context, "tasks_snapshot": "tasks.jsonl"}
                 if resolution.bench_context is not None
@@ -544,6 +545,24 @@ def _collect(args: argparse.Namespace) -> int:
                         model_config=lock_model_config,
                     )
                 )
+            # The pinned DeepSeek SDK already used Messages when older locks
+            # described it as Chat Completions. Keep custom endpoints exact.
+            if args.resume and existing_run and "deepseek" in execution:
+                old = dict(
+                    run_lock["execution"]["deepseek"], api_mode="chat_completions"
+                )
+                if old["profile"] == "sdk-minimal":
+                    old["tools"] = ["bash"]
+                bases = [old["api_base"]]
+                if not setup.inputs["deepseek"].api_base:
+                    bases.append("https://api.deepseek.com")
+                for lock in (run_lock, *compatible_run_locks):
+                    for base in bases:
+                        settings = {
+                            **lock["execution"],
+                            "deepseek": {**old, "api_base": base},
+                        }
+                        compatible_run_locks.append({**lock, "execution": settings})
             lock_decision = ensure_run_lock(
                 run_dir / "lock.json",
                 run_lock,
