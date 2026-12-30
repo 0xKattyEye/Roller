@@ -119,10 +119,17 @@ class SandboxAgent:
     def binary(self) -> str:
         return self.harness.config.sandbox_binary or DEFAULT_BINARY
 
-    def _checked(self, argv: list[str], description: str, timeout: float) -> Any:
+    def _checked(
+        self,
+        argv: list[str],
+        description: str,
+        timeout: float,
+        *,
+        cwd: str | None = None,
+    ) -> Any:
         assert self.box is not None
         try:
-            result = self.box.run(argv, timeout=timeout)
+            result = self.box.run(argv, cwd=cwd, timeout=timeout)
         except subprocess.TimeoutExpired as exc:
             # A setup step hitting its own limit is not the task running out of
             # time, which is what a TimeoutError would be reported as.
@@ -213,6 +220,7 @@ class SandboxAgent:
                 ["/bin/bash", "-lc", command],
                 f"task setup command {command!r}",
                 SETUP_TIMEOUT,
+                cwd=workspace,
             )
 
     def _place_settings(self, box: Sandbox) -> None:
