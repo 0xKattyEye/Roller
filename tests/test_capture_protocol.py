@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import tempfile
 import unittest
@@ -312,6 +313,36 @@ class SharedProtocolTests(unittest.TestCase):
                     c["export_status"] == "available"
                     for c in read_jsonl(directory / "calls.jsonl")
                 )
+            )
+
+    def test_truncated_gzip_response_preserves_other_calls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory, _ = self.capture(Path(tmp))
+            events = read_jsonl(directory / "events.jsonl")
+            event = next(
+                e for e in events if e["type"] == "response" and e["request_seq"] == 2
+            )
+            event["content_encoding"] = "gzip"
+            write_jsonl(directory / "events.jsonl", events)
+            path = directory / event["response_path"]
+            truncated = gzip.compress(path.read_bytes())[:-8]
+            path.write_bytes(truncated)
+
+            manifest = finalize_opencode_capture(
+                directory, execution_status="ok", debug_retention="on-error"
+            )
+            self.assertEqual(manifest["capture_status"], "partial")
+            calls = read_jsonl(directory / "calls.jsonl")
+            self.assertEqual(
+                [call["export_status"] for call in calls],
+                ["available", "unavailable", "available", "available"],
+            )
+            self.assertIsNone(calls[1]["output"])
+            self.assertEqual(
+                (directory / calls[1]["response_path"]).read_bytes(), truncated
+            )
+            validate_capture(
+                directory, {"manifest": "manifest.json", "capture_status": "partial"}
             )
 
     def test_response_without_id_is_partial_instead_of_finalization_error(self):
